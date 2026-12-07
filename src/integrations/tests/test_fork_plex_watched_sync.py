@@ -122,11 +122,12 @@ class PlexFullWatchedSyncTests(TestCase):
 
         self.assertEqual(matched, item)
 
-    @patch("integrations.fork_plex_watched_sync._all_leaves")
+    @patch("integrations.fork_plex_watched_sync._sync_season_leaves")
+    @patch("integrations.fork_plex_watched_sync._all_leaves", return_value=[])
     @patch("integrations.fork_plex_watched_sync.plex_api.fetch_children")
     @patch("integrations.fork_plex_watched_sync.plex_api.fetch_section_all_items")
-    def test_fully_watched_show_uses_aggregate_without_fetching_leaves(
-        self, fetch_items, fetch_children, all_leaves
+    def test_fully_watched_show_is_reconciled_per_episode(
+        self, fetch_items, fetch_children, all_leaves, sync_leaves
     ):
         item = Item.objects.create(
             media_type=MediaTypes.TV.value,
@@ -154,194 +155,20 @@ class PlexFullWatchedSyncTests(TestCase):
                 "leafCount": 8,
             },
         ]
-        stats = {
-            "shows_checked": 0,
-            "episodes_marked_watched": 0,
-            "episodes_unwatched": 0,
-            "unmatched": 0,
-        }
 
         _sync_shows(
             self.user,
             {**self.section, "type": "show"},
-            stats,
-            sync_unwatched=True,
+            {"shows_checked": 0, "unmatched": 0},
+            sync_unwatched=False,
         )
 
         self.assertEqual(
             TV.objects.get(user=self.user, item=item).status,
-            Status.COMPLETED.value,
+            Status.IN_PROGRESS.value,
         )
-        self.assertEqual(
-            Season.objects.get(user=self.user, related_tv__item=item).status,
-            Status.COMPLETED.value,
-        )
-        fetch_children.assert_called_once()
-        all_leaves.assert_not_called()
-        self.assertEqual(stats["shows_completed_by_aggregate"], 1)
-
-    @patch("integrations.fork_plex_watched_sync._all_leaves")
-    @patch("integrations.fork_plex_watched_sync.plex_api.fetch_children")
-    @patch("integrations.fork_plex_watched_sync.plex_api.fetch_section_all_items")
-    def test_partial_duplicate_library_cannot_undo_completed_season(
-        self, fetch_items, fetch_children, all_leaves
-    ):
-        show_item = Item.objects.create(
-            media_type=MediaTypes.TV.value,
-            source=Sources.TVDB.value,
-            media_id="789",
-            title="Duplicate Library Show",
-        )
-        fetch_items.side_effect = [
-            (
-                [
-                    {
-                        "ratingKey": "show-complete-copy",
-                        "Guid": [{"id": "tvdb://789"}],
-                        "title": "Duplicate Library Show",
-                        "viewedLeafCount": 20,
-                        "leafCount": 24,
-                    }
-                ],
-                1,
-            ),
-            (
-                [
-                    {
-                        "ratingKey": "show-partial-copy",
-                        "Guid": [{"id": "tvdb://789"}],
-                        "title": "Duplicate Library Show",
-                        "viewedLeafCount": 19,
-                        "leafCount": 24,
-                    }
-                ],
-                1,
-            ),
-        ]
-        fetch_children.side_effect = [
-            [
-                {
-                    "ratingKey": "season-complete-copy",
-                    "index": 6,
-                    "viewedLeafCount": 21,
-                    "leafCount": 21,
-                }
-            ],
-            [
-                {
-                    "ratingKey": "season-partial-copy",
-                    "index": 6,
-                    "viewedLeafCount": 19,
-                    "leafCount": 21,
-                }
-            ],
-        ]
-        complete_seasons = set()
-        stats = {
-            "shows_checked": 0,
-            "episodes_marked_watched": 0,
-            "episodes_unwatched": 0,
-            "unmatched": 0,
-        }
-
-        _sync_shows(
-            self.user,
-            {**self.section, "type": "show", "title": "4k TV Shows"},
-            stats,
-            sync_unwatched=True,
-            complete_seasons=complete_seasons,
-        )
-        _sync_shows(
-            self.user,
-            {**self.section, "type": "show", "title": "TV Shows"},
-            stats,
-            sync_unwatched=True,
-            complete_seasons=complete_seasons,
-        )
-
-        season = Season.objects.get(user=self.user, related_tv__item=show_item)
-        self.assertEqual(season.status, Status.COMPLETED.value)
-        self.assertIn((show_item.pk, 6), complete_seasons)
-        all_leaves.assert_not_called()
-
-    @patch("integrations.fork_plex_watched_sync._all_leaves")
-    @patch("integrations.fork_plex_watched_sync.plex_api.fetch_children")
-    @patch("integrations.fork_plex_watched_sync.plex_api.fetch_section_all_items")
-    def test_fully_watched_season_uses_aggregate_without_fetching_leaves(
-        self, fetch_items, fetch_children, all_leaves
-    ):
-        show_item = Item.objects.create(
-            media_type=MediaTypes.TV.value,
-            source=Sources.TVDB.value,
-            media_id="789",
-            title="Partially Completed Show",
-        )
-        tv = TV.objects.create(
-            user=self.user,
-            item=show_item,
-            status=Status.IN_PROGRESS.value,
-        )
-        alternate_season_item = Item.objects.create(
-            media_type=MediaTypes.SEASON.value,
-            source=Sources.TMDB.value,
-            media_id="111",
-            season_number=1,
-            title="Partially Completed Show Season 1",
-        )
-        alternate_season = Season.objects.create(
-            user=self.user,
-            related_tv=tv,
-            item=alternate_season_item,
-            status=Status.IN_PROGRESS.value,
-        )
-        fetch_items.return_value = (
-            [
-                {
-                    "ratingKey": "show-1",
-                    "Guid": [{"id": "tvdb://789"}],
-                    "title": "Partially Completed Show",
-                    "viewedLeafCount": 8,
-                    "leafCount": 16,
-                }
-            ],
-            1,
-        )
-        fetch_children.return_value = [
-            {
-                "ratingKey": "season-1",
-                "index": 1,
-                "viewedLeafCount": 8,
-                "leafCount": 8,
-            },
-            {
-                "ratingKey": "season-2",
-                "index": 2,
-                "viewedLeafCount": 0,
-                "leafCount": 8,
-            },
-        ]
-
-        _sync_shows(
-            self.user,
-            {**self.section, "type": "show"},
-            {
-                "shows_checked": 0,
-                "episodes_marked_watched": 0,
-                "episodes_unwatched": 0,
-                "unmatched": 0,
-            },
-            sync_unwatched=True,
-        )
-
-        season = Season.objects.get(
-            related_tv=tv,
-            item__season_number=1,
-            item__source=Sources.TVDB.value,
-        )
-        self.assertEqual(season.status, Status.COMPLETED.value)
-        alternate_season.refresh_from_db()
-        self.assertEqual(alternate_season.status, Status.COMPLETED.value)
-        all_leaves.assert_not_called()
+        all_leaves.assert_called_once()
+        sync_leaves.assert_called_once()
 
     @patch("integrations.fork_plex_watched_sync.plex_api.fetch_section_all_items")
     def test_retracts_movie_status_but_keeps_play_history_when_plex_unwatches(
@@ -468,7 +295,7 @@ class PlexFullWatchedSyncTests(TestCase):
         self.assertEqual(stats["episodes_unwatched"], 1)
 
     @patch("integrations.tasks.sync_plex_full_watched_library.delay")
-    def test_button_queues_bidirectional_sync_for_connected_user(self, queue_task):
+    def test_button_queues_add_only_sync_for_connected_user(self, queue_task):
         PlexAccount.objects.create(
             user=self.user,
             plex_token="plex-token",
@@ -479,7 +306,7 @@ class PlexFullWatchedSyncTests(TestCase):
         response = self.client.post(reverse("fork_plex_full_watched_sync"))
 
         self.assertEqual(response.status_code, 302)
-        queue_task.assert_called_once_with(user_id=self.user.id, sync_unwatched=True)
+        queue_task.assert_called_once_with(user_id=self.user.id, sync_unwatched=False)
         self.assertIn(
             "queued", str(next(iter(get_messages(response.wsgi_request)))).lower()
         )

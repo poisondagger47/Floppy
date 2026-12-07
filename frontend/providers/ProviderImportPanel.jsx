@@ -71,8 +71,7 @@ export function ProviderImportPanel({
     ...DEFAULT_LABELS,
     ...(slug === 'plex' ? {
       syncTitle: 'Full library watched sync',
-      syncCopy: 'Mirror watched state across all Plex movie and show libraries. '
-        + 'Movies are reopened with history kept; unwatched episodes retract one latest Floppy play per sync.',
+      syncCopy: 'Add everything marked watched in your Plex libraries to Floppy. Nothing is removed.',
       syncAction: 'Sync full library now',
       syncing: 'Queueing…',
     } : {}),

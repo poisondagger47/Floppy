@@ -1,7 +1,7 @@
 """Fork-only full Plex watched-state reconciliation.
 
 This intentionally lives outside the upstream Plex importer. It scans the
-connected user's current library view and reconciles watched state both ways.
+connected user's current library view and adds the episodes Plex marks watched.
 """
 
 from __future__ import annotations
@@ -135,37 +135,6 @@ def _season_item(show_item, season_number):
     return item
 
 
-def _complete_season_from_plex(user, show_item, tv, season_number, stats):
-    """Use Plex's aggregate count for every Floppy tracker of that season."""
-    season_item = _season_item(show_item, season_number)
-    Season.objects.get_or_create(
-        user=user,
-        related_tv=tv,
-        item=season_item,
-        defaults={"status": Status.COMPLETED.value},
-    )
-    seasons_completed = False
-    for season in Season.objects.filter(
-        user=user,
-        related_tv=tv,
-        item__season_number=season_number,
-    ):
-        if season.status not in USER_HELD_STATUSES | {Status.COMPLETED.value}:
-            season.status = Status.COMPLETED.value
-            season.save(update_fields=["status"])
-        if season.status == Status.COMPLETED.value:
-            seasons_completed = True
-    if seasons_completed:
-        stats["seasons_completed_by_aggregate"] = (
-            stats.get("seasons_completed_by_aggregate", 0) + 1
-        )
-    return Season.objects.filter(
-        user=user,
-        related_tv=tv,
-        item=season_item,
-    ).first()
-
-
 def _retract_unwatched_season(user, season, stats):
     """Retract one latest Floppy play for each Plex-unwatched episode."""
     item_ids = (
@@ -234,9 +203,7 @@ def _sync_season_leaves(
         stats["episodes_marked_watched"] += 1
 
     if watched:
-        season._sync_status_after_episode_change(
-            max_progress=len(leaves), plays_added=True
-        )
+        season._sync_status_after_episode_change(plays_added=True)
 
 
 def _plex_tokens_for_user(user, account):
@@ -394,28 +361,6 @@ def _sync_shows(
             tv = TV.objects.filter(user=user, item=show_item).first()
             counts = _leaf_counts(entry)
 
-            # A complete Plex show can be reflected through Floppy's existing
-            # completion fan-out, which bulk creates season and episode rows.
-            # There is no need to request and individually write every Plex
-            # episode when its aggregate says every available leaf is watched.
-            if (
-                counts
-                and counts[0] == counts[1]
-                and (tv is None or tv.status not in USER_HELD_STATUSES)
-            ):
-                if tv is None:
-                    tv = TV.objects.create(
-                        user=user,
-                        item=show_item,
-                        status=Status.COMPLETED.value,
-                    )
-                elif tv.status != Status.COMPLETED.value:
-                    tv.status = Status.COMPLETED.value
-                    tv.save(update_fields=["status"])
-                stats["shows_completed_by_aggregate"] = (
-                    stats.get("shows_completed_by_aggregate", 0) + 1
-                )
-
             # An entirely unwatched show with no Floppy tracker has no state to
             # retract. Avoid fetching its episode list altogether.
             if counts and counts[0] == 0 and (tv is None or not sync_unwatched):
@@ -468,17 +413,9 @@ def _sync_shows(
                 complete_key = (show_item.pk, season_number)
                 if complete_key in complete_seasons:
                     continue
+                # Plex's counts cover only the files it has, so a fully watched
+                # season is still reconciled episode by episode.
                 season_counts = _leaf_counts(plex_season)
-                if (
-                    season_counts
-                    and season_counts[0] == season_counts[1]
-                    and tv.status not in USER_HELD_STATUSES
-                ):
-                    complete_seasons.add(complete_key)
-                    _complete_season_from_plex(
-                        user, show_item, tv, season_number, stats
-                    )
-                    continue
 
                 season_item = _season_item(show_item, season_number)
                 season = Season.objects.filter(
@@ -515,7 +452,7 @@ def _sync_shows(
             break
 
 
-def sync_user(user_id, *, sync_unwatched=True):
+def sync_user(user_id, *, sync_unwatched=False):
     """Synchronize watched state from all accessible Plex show/movie sections."""
     user = get_user_model().objects.get(pk=user_id)
     account = PlexAccount.objects.filter(user=user).first()
@@ -537,8 +474,6 @@ def sync_user(user_id, *, sync_unwatched=True):
         "episodes_unwatched": 0,
         "unmatched": 0,
         "unmatched_by_library": {},
-        "shows_completed_by_aggregate": 0,
-        "seasons_completed_by_aggregate": 0,
         "ignored_sections": 0,
     }
     try:
@@ -593,7 +528,7 @@ def sync_user(user_id, *, sync_unwatched=True):
 @login_required
 @require_POST
 def queue_full_watched_sync(request):
-    """Queue a bidirectional full-library Plex watched-state sync."""
+    """Queue a full-library sync that adds Plex watched state to Floppy."""
     account = PlexAccount.objects.filter(user=request.user).first()
     destination = app_helpers.safe_return_url(
         request,
@@ -610,7 +545,7 @@ def queue_full_watched_sync(request):
         from integrations.tasks import sync_plex_full_watched_library
 
         sync_plex_full_watched_library.delay(
-            user_id=request.user.id, sync_unwatched=True
+            user_id=request.user.id, sync_unwatched=False
         )
     except Exception:
         logger.exception(

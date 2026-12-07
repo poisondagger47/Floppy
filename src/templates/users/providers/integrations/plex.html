@@ -189,7 +189,7 @@
             {% csrf_token %}
             {% if provider_slug %}<input type="hidden" name="next" value="{{ request.get_full_path }}">{% endif %}
             <p class="text-xs text-[var(--color-text-muted)] mb-2">
-              {% translate "Mirror watched state across your full Plex library. Movies are reopened with history kept; unwatched episodes retract one latest Floppy play per sync." %}
+              {% translate "Add everything marked watched in your Plex libraries to Floppy. Nothing is removed." %}
             </p>
             <button type="submit" class="flex items-center px-4 py-2 bg-indigo-600 text-white rounded-md hover:bg-indigo-700 transition-colors text-sm cursor-pointer">
               {% include "app/icons/circle-check.svg" with classes="w-4 h-4 mr-2" %}

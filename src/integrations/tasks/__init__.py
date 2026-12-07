@@ -219,7 +219,7 @@ def scheduled_backup_export(
 
 
 @shared_task(name="Sync Plex Full Watched Library")
-def sync_plex_full_watched_library(user_id, sync_unwatched=True):
+def sync_plex_full_watched_library(user_id, sync_unwatched=False):
     """Run the fork-only full Plex watched-state reconciliation."""
     from integrations.fork_plex_watched_sync import sync_user
 

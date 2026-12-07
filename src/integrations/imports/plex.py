@@ -189,6 +189,8 @@ class PlexHistoryImporter:
         # webhook or a Trakt import already created. See issues #415 and #642.
         self._existing_movie_keys = play_dedupe.PlayTimes()
         self._existing_episode_keys = play_dedupe.PlayTimes()
+        # FORK: shows stored under TVDB are keyed by their TVDB id.
+        self._existing_tvdb_episode_keys = play_dedupe.PlayTimes()
         self._import_movie_keys: set[tuple[str, datetime]] = set()
         self._import_episode_keys: set[tuple] = set()
         self._movie_metadata_cache: dict[str, dict] = {}
@@ -2437,6 +2439,10 @@ class PlexHistoryImporter:
                 media_ids=self._tv_ids,
                 source=Sources.TMDB.value,
             )
+            self._existing_tvdb_episode_keys = play_dedupe.existing_episode_play_times(
+                self.user,
+                source=Sources.TVDB.value,
+            )
 
     def _build_bulk_media(self):
         """Convert collected history records into bulk media instances."""
@@ -2549,6 +2555,9 @@ class PlexHistoryImporter:
             if self._try_import_episode_record_as_anime(record, tv_metadata):
                 continue
 
+            # FORK: Plex numbers episodes in TVDB aired order. The remap below
+            # converts them to TMDB numbering, so keep the originals.
+            plex_numbers = (record["season_number"], record["episode_number"])
             season_metadata = self._validate_or_remap_episode(record, tv_metadata)
             if season_metadata is None:
                 continue
@@ -2675,6 +2684,20 @@ class PlexHistoryImporter:
                     tv_obj._history_date = record["watched_at"]
                     self.bulk_media[MediaTypes.TV.value].append(tv_obj)
                     self.media_instances[MediaTypes.TV.value][tv_key] = [tv_obj]
+
+            if item_source == Sources.TVDB.value:
+                if plex_numbers != (record["season_number"], record["episode_number"]):
+                    record["season_number"], record["episode_number"] = plex_numbers
+                    # The payload fetched above belongs to the remapped season.
+                    item_season_metadata = item_tv_metadata.get(
+                        f"season/{plex_numbers[0]}",
+                    ) or {"image": item_tv_metadata.get("image"), "episodes": []}
+                if self.mode == "new" and self._existing_tvdb_episode_keys.is_duplicate(
+                    (str(item_media_id), *plex_numbers),
+                    record["watched_at"],
+                ):
+                    self.summary_counts["skipped_existing"] += 1
+                    continue
 
             season_key = f"{tv_key}:{record['season_number']}"
             if season_key not in self.media_instances[MediaTypes.SEASON.value]:
