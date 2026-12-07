@@ -31,6 +31,7 @@ from app.models import (
     Sources,
     Status,
 )
+from app.fork_services_remove_history import removal_key, removed_at
 from app.services.unwatch import retract_episode_watch, retract_watch
 from integrations import plex as plex_api
 from integrations.models import PlexAccount
@@ -116,6 +117,12 @@ def _leaf_counts(entry):
     return min(viewed, total), total
 
 
+def _removed_since(removed, item, entry):
+    """Return whether the user removed this title after Plex last played it."""
+    cutoff = removed.get(removal_key(item.media_type, item.source, item.media_id))
+    return bool(cutoff) and int(entry.get("lastViewedAt") or 0) <= cutoff
+
+
 def _season_item(show_item, season_number):
     """Get or create the catalogue row for a season."""
     item, _ = Item.objects.get_or_create(
@@ -151,6 +158,11 @@ def _sync_season_leaves(
     user, show_item, tv, section, season_number, leaves, stats, *, sync_unwatched
 ):
     """Reconcile a season's individual Plex leaves when its aggregate is mixed."""
+    # Plays from before the user removed the show stay removed.
+    removed = removed_at(user)
+    leaves = [
+        leaf for leaf in leaves if not _removed_since(removed, show_item, leaf)
+    ]
     season_item = _season_item(show_item, season_number)
     season = Season.objects.filter(user=user, related_tv=tv, item=season_item).first()
     if season is None:
@@ -184,8 +196,9 @@ def _sync_season_leaves(
                 episode_number,
             )
             continue
+        # By number, not item: one episode can have more than one catalogue row.
         has_floppy_watch = Episode.objects.filter(
-            related_season=season, item=ep_item
+            related_season=season, item__episode_number=episode_number
         ).exists()
         if not is_plex_watched:
             if has_floppy_watch:
@@ -279,6 +292,7 @@ def _plex_tokens_for_user(user, account):
 
 def _sync_movies(user, section, stats, *, sync_unwatched):
     token = section.get("access_token")
+    removed = removed_at(user)
     start = 0
     while True:
         entries, total = plex_api.fetch_section_all_items(
@@ -293,6 +307,8 @@ def _sync_movies(user, section, stats, *, sync_unwatched):
                 unmatched_by_library[library_name] = (
                     unmatched_by_library.get(library_name, 0) + 1
                 )
+                continue
+            if _removed_since(removed, item, entry):
                 continue
             stats["movies_checked"] += 1
             movie = Movie.objects.filter(user=user, item=item).first()
@@ -337,6 +353,7 @@ def _sync_shows(
 ):
     if complete_seasons is None:
         complete_seasons = set()
+    removed = removed_at(user)
     token = section.get("access_token")
     start = 0
     while True:
@@ -356,6 +373,8 @@ def _sync_shows(
                 unmatched_by_library[library_name] = (
                     unmatched_by_library.get(library_name, 0) + 1
                 )
+                continue
+            if _removed_since(removed, show_item, entry):
                 continue
             stats["shows_checked"] += 1
             tv = TV.objects.filter(user=user, item=show_item).first()
@@ -431,7 +450,11 @@ def _sync_shows(
                     _retract_unwatched_season(user, season, stats)
                     continue
 
-                leaves = _all_leaves(section, plex_season["ratingKey"])
+                # A season's episodes are its children; Plex returns nothing
+                # for allLeaves on a season.
+                leaves = plex_api.fetch_children(
+                    token, section["uri"], str(plex_season["ratingKey"])
+                )
                 if leaves and all(
                     int(leaf.get("viewCount") or 0) > 0 for leaf in leaves
                 ):

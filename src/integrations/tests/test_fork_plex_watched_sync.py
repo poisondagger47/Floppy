@@ -123,11 +123,10 @@ class PlexFullWatchedSyncTests(TestCase):
         self.assertEqual(matched, item)
 
     @patch("integrations.fork_plex_watched_sync._sync_season_leaves")
-    @patch("integrations.fork_plex_watched_sync._all_leaves", return_value=[])
     @patch("integrations.fork_plex_watched_sync.plex_api.fetch_children")
     @patch("integrations.fork_plex_watched_sync.plex_api.fetch_section_all_items")
     def test_fully_watched_show_is_reconciled_per_episode(
-        self, fetch_items, fetch_children, all_leaves, sync_leaves
+        self, fetch_items, fetch_children, sync_leaves
     ):
         item = Item.objects.create(
             media_type=MediaTypes.TV.value,
@@ -147,14 +146,16 @@ class PlexFullWatchedSyncTests(TestCase):
             ],
             1,
         )
-        fetch_children.return_value = [
-            {
-                "ratingKey": "season-1",
-                "index": 1,
-                "viewedLeafCount": 8,
-                "leafCount": 8,
-            },
-        ]
+        episodes = [{"index": 1, "viewCount": 1}]
+        season = {
+            "ratingKey": "season-1",
+            "index": 1,
+            "viewedLeafCount": 8,
+            "leafCount": 8,
+        }
+        fetch_children.side_effect = lambda _token, _uri, key: (
+            [season] if key == "show-1" else episodes
+        )
 
         _sync_shows(
             self.user,
@@ -167,8 +168,8 @@ class PlexFullWatchedSyncTests(TestCase):
             TV.objects.get(user=self.user, item=item).status,
             Status.IN_PROGRESS.value,
         )
-        all_leaves.assert_called_once()
         sync_leaves.assert_called_once()
+        self.assertEqual(sync_leaves.call_args.args[5], episodes)
 
     @patch("integrations.fork_plex_watched_sync.plex_api.fetch_section_all_items")
     def test_retracts_movie_status_but_keeps_play_history_when_plex_unwatches(

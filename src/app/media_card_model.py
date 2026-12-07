@@ -719,6 +719,7 @@ def card_actions(ctx):
     lists_id = f"{app_tags.component_id('lists', item)}{suffix}"
     track_id = f"{app_tags.component_id('track', item, media_pk)}{suffix}"
     items = []
+    from urllib.parse import quote
 
     def lists_button():
         return {
@@ -847,6 +848,22 @@ def card_actions(ctx):
                 ),
             )
         items.extend([lists_button(), history_button()])
+
+    # FORK: Home cards can drop a title and every play under it in one click.
+    stored_type = _safe(item, "media_type")
+    if row and media_pk and stored_type in ("movie", "tv", "season"):
+        items.append(
+            {
+                "kind": "post",
+                "tone": TONES["hide"],
+                "title": _("Remove and delete all history"),
+                "icon": file_icon("trashcan"),
+                "url": f"{reverse('media_remove_all')}?next={quote(return_url)}",
+                "vals": {"media_type": stored_type, "instance_id": str(media_pk)},
+                "swap": "none",
+                "confirm": _("Delete this title and all of its watch history?"),
+            },
+        )
 
     overlay_href = (
         _safe(media, "card_tile_url")

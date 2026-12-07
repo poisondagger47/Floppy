@@ -5,6 +5,7 @@ from app import (
     converters,
     cover_views,
     episode_order_views,
+    fork_views_remove_history,
     history_views,
     media_details_views,
     progress_views,
@@ -261,6 +262,12 @@ urlpatterns = [
     ),
     path("media_save", views.media_save, name="media_save"),
     path("media_delete", views.media_delete, name="media_delete"),
+    # FORK: one-click removal of a title and its whole history
+    path(
+        "media_remove_all",
+        fork_views_remove_history.remove_all_history,
+        name="media_remove_all",
+    ),
     path("media_rewatch", views.media_rewatch, name="media_rewatch"),
     path("retry", views.retry_startup_check, name="retry_startup_check"),
     path("episode_save", views.episode_save, name="episode_save"),

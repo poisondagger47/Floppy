@@ -257,6 +257,13 @@
                         formaction="{{ general_delete_formaction }}"
                         class="px-4 py-2 rounded-md transition duration-300 {% if general_existing_instance %}bg-red-700 text-white hover:bg-red-800 cursor-pointer{% else %}bg-gray-600 text-gray-300 cursor-not-allowed{% endif %}"
                         {% if not general_existing_instance %}disabled{% endif %}>{% translate "Delete" %}</button>
+                {# FORK: remove the movie or whole show with every play. #}
+                {% if general_existing_instance and media_type == "movie" or general_existing_instance and media_type == "tv" or general_existing_instance and media_type == "season" or general_existing_instance and media_type == "anime" and general_existing_instance.item.media_type == "tv" %}
+                  <button type="submit"
+                          formaction="{% url 'media_remove_all' %}?next={{ return_url|urlencode }}"
+                          onclick="if (!confirm('{% translate "Delete this title and all of its watch history?" as q %}{{ q|escapejs }}')) { event.preventDefault(); event.stopPropagation(); }"
+                          class="px-4 py-2 rounded-md border border-red-700 text-red-400 hover:bg-red-600/20 cursor-pointer">{% translate "Delete all history" %}</button>
+                {% endif %}
                 {% if general_rewatch_formaction %}
                   <div class="flex items-center gap-2">
                     <button type="submit"

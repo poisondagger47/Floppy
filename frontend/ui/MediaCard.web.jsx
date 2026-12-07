@@ -225,6 +225,7 @@ function CardOverlay({ actions, host, revealed, labels, onAction }) {
   const editing = usePageValue(host, (scope) => scope.isOrderEditing);
 
   function run(action) {
+    if (action.confirm && !window.confirm(action.confirm)) return;
     if (onAction) {
       onAction(action);
     } else if (action.kind === 'modal') {
